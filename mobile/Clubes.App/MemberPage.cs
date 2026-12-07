@@ -6,25 +6,55 @@ internal sealed class MemberPage : FormPage
 {
     private readonly ClubeApi api;
     private Panel panel;
-    private enum Section { Home, Bookings, Tickets, Dues }
+    private HomeSummary summary;
+    private Resources? resources;
+    private bool appeared;
+    private int bookingFilter;
+    private enum Section { Home, Bookings, Tickets, Dues, Dependents, Events, Account }
     private Section section;
     private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
 
-    public MemberPage(ClubeApi api, Panel panel) : base("Área do sócio")
+    public MemberPage(ClubeApi api, Panel panel, HomeSummary summary) : base("Área do sócio")
     {
         this.api = api;
         this.panel = panel;
+        this.summary = summary;
         Render();
     }
 
     private async Task Open(Section next)
     {
-        var updated = await api.PanelAsync();
-        panel = updated;
-        section = updated.Status == "ativo" ? next : Section.Home;
+        var panelTask = api.PanelAsync();
+        var summaryTask = api.SummaryAsync();
+        await Task.WhenAll(panelTask, summaryTask);
+        panel = await panelTask;
+        summary = await summaryTask;
+        section = panel.Status == "ativo" ? next : Section.Home;
+        if (section == Section.Bookings) resources = await api.ResourcesAsync();
         Render();
-        if (Content is ScrollView scroll && scroll.ScrollY > 0)
-            _ = scroll.ScrollToAsync(0, 0, false);
+        ScrollToTop();
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        if (!appeared) { appeared = true; return; }
+        try { await Open(section); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            await DisplayAlertAsync("Atualização", "Não foi possível atualizar os dados. Confira a conexão e use Atualizar para tentar novamente.", "OK");
+        }
+    }
+
+    private async Task OpenModule(string target) =>
+        await Navigation.PushAsync(new ResourcesPage(api, await api.ResourcesAsync(), target));
+
+    private async Task OpenFinance()
+    {
+        var data = await api.ResourcesAsync();
+        var updatedPanel = await api.PanelAsync();
+        var updatedSummary = await api.SummaryAsync();
+        await Navigation.PushAsync(new FinancePage(api, updatedPanel, data, updatedSummary));
     }
 
     private void Render()
@@ -32,18 +62,34 @@ internal sealed class MemberPage : FormPage
         Form.Clear();
         if (section == Section.Home)
         {
-            Heading(panel.Club);
+            Heading("Olá, " + panel.Name.Split(' ')[0]);
+            Line(panel.Club);
             Line($"{panel.Name} · {panel.Category}");
             if (panel.Status == "ativo")
             {
                 Line(panel.Vote ? "Com direito a voto" : "Sem direito a voto");
-                ActionButton("Reservas do salão", () => Open(Section.Bookings));
-                ActionButton("Solicitações e reclamações", () => Open(Section.Tickets));
-                ActionButton("Minhas mensalidades", () => Open(Section.Dues));
+                InfoCard("Meu financeiro · em aberto", (summary.OpenAmount / 100m).ToString("C", PtBr), "Vencido: " + (summary.OverdueAmount / 100m).ToString("C", PtBr));
+                InfoCard("Meu clube em dia", $"{summary.ActiveBookings} reserva(s) · {summary.UnreadNotices} aviso(s) novo(s)", $"{summary.ActiveDependents} dependente(s) · {summary.PendingContracts} proposta(s) para consultar");
+                if (summary.BlockedReservations) Line("Há pendências financeiras que bloqueiam novas reservas. Consulte seu financeiro ou a tesouraria.");
+                ActionButton("Minha carteirinha", () => OpenModule("Carteirinha"));
+                ActionButton("Reservas e agenda", () => Open(Section.Bookings));
+                ActionButton("Meu financeiro", OpenFinance);
+                ActionButton("Eventos e inscrições", () => OpenModule("Inscrições"));
+                ActionButton($"Avisos · {summary.UnreadNotices} não lido(s)", () => OpenModule("Avisos"));
+                ActionButton("Atendimento à presidência", () => Open(Section.Tickets));
+                ActionButton("Meus dependentes", () => Open(Section.Dependents));
+                ActionButton("Meus contratos", () => OpenModule("Contratos"));
+                ActionButton("Meu cadastro e contato do clube", async () => await Navigation.PushAsync(new ProfilePage(api, await api.AccountAsync())));
+                ActionButton("Minha conta e aparência", () => Open(Section.Account));
+                ActionButton("Carteirinha, contratos e avisos", async () =>
+                    await Navigation.PushAsync(new ResourcesPage(api, await api.ResourcesAsync())));
             }
             else
             {
-                Line(panel.Status == "pendente" ? "Aguardando aprovação da presidência." : "Cadastro recusado pela presidência.");
+                Line(panel.Status == "pendente" ? "Aguardando aprovação da presidência." : panel.Status == "suspenso" ? "Cadastro suspenso. Procure a presidência." : "Cadastro recusado pela presidência.");
+                ActionButton("Consultar propostas e avisos", async () =>
+                    await Navigation.PushAsync(new ResourcesPage(api, await api.ResourcesAsync())));
+                ActionButton("Conferir meu cadastro", async () => await Navigation.PushAsync(new ProfilePage(api, await api.AccountAsync())));
             }
         }
         else
@@ -52,43 +98,129 @@ internal sealed class MemberPage : FormPage
             if (section == Section.Bookings) Bookings();
             if (section == Section.Tickets) Tickets();
             if (section == Section.Dues) Dues();
+            if (section == Section.Dependents) Dependents();
+            if (section == Section.Events) Events();
+            if (section == Section.Account) Account();
         }
         ActionButton("Atualizar", () => Open(section));
-        ActionButton("Sair", () =>
+        ActionButton("Sair", async () =>
         {
-            api.Dispose();
-            Window!.Page = App.Login();
-            return Task.CompletedTask;
+            try { await api.LogoutAsync(); }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException) { }
+            finally { api.Dispose(); Window!.Page = App.Login(); }
         });
     }
 
     private void Bookings()
     {
-        Heading("Reservar o salão");
-        var purpose = Field("Finalidade", new Entry());
-        var tomorrow = DateTime.Today.AddDays(1);
-        var start = Field("Data de início", new DatePicker { Date = tomorrow, MinimumDate = DateTime.Today, Format = "dd/MM/yyyy" });
-        var startTime = Field("Hora de início", new TimePicker { Time = TimeSpan.FromHours(12), Format = "HH:mm" });
-        var end = Field("Data de término", new DatePicker { Date = tomorrow, MinimumDate = DateTime.Today, Format = "dd/MM/yyyy" });
-        var endTime = Field("Hora de término", new TimePicker { Time = TimeSpan.FromHours(14), Format = "HH:mm" });
-        ActionButton("Enviar pedido de reserva", async () =>
+        Heading("Reservas e agenda");
+        var spaces = resources?.Spaces ?? [];
+        if (spaces.Length > 0) ActionButton("Consultar agenda dos espaços", async () =>
         {
-            var result = await api.SubmitAsync("reservas", new()
-            {
-                ["purpose"] = purpose.Text ?? "", ["starts"] = Instant(start, startTime), ["ends"] = Instant(end, endTime)
-            });
-            purpose.Text = "";
-            await DisplayAlertAsync("Reserva", result.Message, "OK");
-            await Open(Section.Bookings);
+            var agenda = await api.AgendaAsync(spaces[0].Id, DateTime.Today.AddDays(1));
+            await Navigation.PushAsync(new AgendaPage(api, spaces, agenda));
         });
+        if (summary.BlockedReservations) Line("Procure a tesouraria para regularizar as pendências antes de pedir uma nova reserva.");
+        else if (spaces.Length > 0)
+        {
+            var picker = Field("Espaço da reserva", new Picker { ItemsSource = spaces.Select(s => $"{s.Name} · {(s.Fee / 100m).ToString("C", PtBr)}").ToList(), SelectedIndex = 0 });
+            Line("Consulte a agenda e as regras do espaço antes de enviar. A presidência analisa cada pedido.");
+            var purpose = Field("Finalidade", new Entry { MaxLength = 200 });
+            var tomorrow = DateTime.Today.AddDays(1);
+            var start = Field("Data de início", new DatePicker { Date = tomorrow, MinimumDate = DateTime.Today, Format = "dd/MM/yyyy" });
+            var startTime = Field("Hora de início", new TimePicker { Time = TimeSpan.FromHours(12), Format = "HH:mm" });
+            var end = Field("Data de término", new DatePicker { Date = tomorrow, MinimumDate = DateTime.Today, Format = "dd/MM/yyyy" });
+            var endTime = Field("Hora de término", new TimePicker { Time = TimeSpan.FromHours(14), Format = "HH:mm" });
+            ActionButton("Enviar pedido de reserva", async () =>
+            {
+                if (picker.SelectedIndex < 0) throw new InvalidOperationException("Escolha o espaço.");
+                var result = await api.SubmitAsync("reservas", new()
+                {
+                    ["space"] = spaces[picker.SelectedIndex].Id.ToString(CultureInfo.InvariantCulture),
+                    ["purpose"] = purpose.Text ?? "", ["starts"] = Instant(start, startTime), ["ends"] = Instant(end, endTime)
+                });
+                await DisplayAlertAsync("Reserva", result.Message, "OK");
+                await Open(Section.Bookings);
+            });
+        }
+        else Line("Nenhum espaço disponível para reserva.");
         Heading("Minhas reservas");
-        if (panel.Bookings.Length == 0) Line("Nenhuma reserva solicitada.");
-        foreach (var item in panel.Bookings)
+        string[] filters = ["Todas", "Pendente", "Aprovada", "Recusada", "Cancelada"];
+        var filter = Choices("Situação da reserva", filters, bookingFilter);
+        ActionButton("Filtrar reservas", () =>
+        {
+            bookingFilter = Math.Max(0, filter.SelectedIndex);
+            Render();
+            return Task.CompletedTask;
+        });
+        var bookings = panel.Bookings.Where(b => bookingFilter == 0 || b.Status == filters[bookingFilter]).ToArray();
+        if (bookings.Length == 0) Line("Nenhuma reserva com esta situação.");
+        foreach (var item in bookings)
         {
             Divider();
+            Heading(item.SpaceName ?? "Espaço do clube");
             Line($"{item.Purpose} · {item.Status}");
             Line($"{item.Starts:dd/MM/yyyy HH:mm} até {item.Ends:dd/MM/yyyy HH:mm}");
+            var cancelHours = spaces.FirstOrDefault(s => s.Id == item.SpaceId)?.CancelHours ?? 0;
+            if ((item.Status is "Pendente" or "Aprovada") && item.Starts > DateTime.Now && item.Starts - DateTime.Now >= TimeSpan.FromHours(cancelHours))
+                ActionButton("Cancelar reserva", async () =>
+                {
+                    if (!await DisplayAlertAsync("Cancelar reserva", "Deseja cancelar este pedido e liberar o horário?", "Cancelar reserva", "Voltar")) return;
+                    var result = await api.SubmitAsync("reservas/cancelar", new() { ["id"] = item.Id.ToString(CultureInfo.InvariantCulture) });
+                    await DisplayAlertAsync("Reserva", result.Message, "OK");
+                    await Open(Section.Bookings);
+                });
+            else if (item.Status is "Pendente" or "Aprovada") Line("O prazo para cancelamento desta reserva já terminou.");
         }
+    }
+
+    private void Dependents()
+    {
+        Heading("Meus dependentes");
+        Line("Cadastre, corrija os dados e acompanhe as carteirinhas dos seus dependentes.");
+        ActionButton("Adicionar dependente", async () => await Navigation.PushAsync(new DependentPage(api)));
+        if (panel.Dependents.Length == 0) Line("Nenhum dependente cadastrado.");
+        foreach (var dependent in panel.Dependents)
+        {
+            Divider();
+            Heading(dependent.Name);
+            Line($"{dependent.Relation} · {dependent.Birth:dd/MM/yyyy}");
+            ActionButton("Editar ou desvincular", async () => await Navigation.PushAsync(new DependentPage(api, dependent)));
+        }
+    }
+
+    private void Events()
+    {
+        Heading("Eventos do clube");
+        if (panel.Events.Length == 0) Line("Nenhum evento futuro publicado.");
+        foreach (var item in panel.Events)
+        {
+            Divider();
+            Line(item.Name);
+            Line($"{item.Starts:dd/MM/yyyy HH:mm} · {item.Audience}");
+            Line(item.Target);
+        }
+    }
+
+    private void Account()
+    {
+        Heading("Aparência");
+        ThemeChoice();
+        Divider();
+        Heading("Alterar minha senha");
+        var current = Field("Senha atual", new Entry { IsPassword = true, MaxLength = 128 });
+        var password = Field("Nova senha (mínimo de 8 caracteres)", new Entry { IsPassword = true, MaxLength = 128 });
+        var confirm = Field("Confirme a nova senha", new Entry { IsPassword = true, MaxLength = 128 });
+        ActionButton("Salvar nova senha", async () =>
+        {
+            var result = await api.SubmitAsync("senha", new()
+            {
+                ["current_password"] = current.Text ?? "", ["password"] = password.Text ?? "",
+                ["confirm_password"] = confirm.Text ?? ""
+            });
+            await DisplayAlertAsync("Minha conta", result.Message, "OK");
+            await Open(Section.Home);
+        });
     }
 
     private static string Instant(DatePicker day, TimePicker clock)

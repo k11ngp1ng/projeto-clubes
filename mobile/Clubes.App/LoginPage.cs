@@ -20,6 +20,7 @@ internal sealed class LoginPage : FormPage
         {
             Keyboard = Keyboard.Url, Text = Preferences.Default.Get("server", $"http://{local}:8000")
         });
+        ThemeChoice();
     }
 
     private async Task<Start> Connect()
@@ -37,7 +38,8 @@ internal sealed class LoginPage : FormPage
         await Connect();
         await api!.LoginAsync(email.Text ?? "", password.Text ?? "");
         var panel = await api.PanelAsync();
-        Window!.Page = new NavigationPage(new MemberPage(api, panel))
+        var summary = await api.SummaryAsync();
+        Window!.Page = new NavigationPage(new MemberPage(api, panel, summary))
         {
             BarBackgroundColor = Green, BarTextColor = Colors.White
         };

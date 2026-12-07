@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS clubs (
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, club INTEGER REFERENCES clubs, name TEXT NOT NULL,
     email TEXT COLLATE NOCASE UNIQUE NOT NULL, password TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('super','presidente','tesoureiro','associado')),
+    role TEXT NOT NULL CHECK(role IN ('super','presidente','tesoureiro','associado','portaria')),
     status TEXT NOT NULL DEFAULT 'ativo', category TEXT, cpf TEXT, address TEXT,
     district TEXT, city TEXT, uf TEXT, phone TEXT, sex TEXT, civil TEXT, birth TEXT, interests TEXT,
     UNIQUE(club,cpf)

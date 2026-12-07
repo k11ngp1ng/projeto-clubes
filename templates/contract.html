@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block main %}
+<article class="contract-document"><small>{{ contract.club_name }} · CONTRATO #{{ contract.id }}</small><h1>Contrato de adesão</h1>
+<p>Associado: <strong>{{ contract.name }}</strong>{% if contract.cpf %} · CPF {{ contract.cpf }}{% endif %}</p>
+<p>Valor mensal: {{ contract.amount|money }} · 12 meses · Primeiro vencimento: {{ contract.first_due }}</p>
+<p class="preserve-lines">{{ contract.terms }}</p><p>Situação: {{ contract.status }}</p>
+{% if contract.renewed_from %}<p>Renovação automática do contrato #{{ contract.renewed_from }}, conforme consentimento de {{ contract.renewal_consent|when }}.</p>{% elif contract.accepted %}<p>Aceite registrado em {{ contract.accepted|when }} · IP {{ contract.accepted_ip }}</p>{% endif %}
+{% if contract.approved %}<p>{{ 'Renovação automática registrada' if contract.renewed_from else 'Decisão da presidência' }}: {{ contract.approved|when }}</p>{% endif %}
+{% if contract.ends %}<p>Fim de vigência: {{ contract.ends }}</p>{% endif %}
+<p>Renovação automática futura: {{ 'Autorizada, com o mesmo valor e termos' if contract.auto_renew else 'Desativada' }}.</p>
+<p class="print-help">Use a opção Imprimir do navegador (Ctrl+P) para imprimir ou salvar este documento em PDF.</p><a class="print-help" href="{{ url_for('features.hub',clube=contract.club,modulo='contratos') }}">← Voltar aos contratos</a></article>{% endblock %}

@@ -88,7 +88,7 @@ class FluxosDoClube(unittest.TestCase):
         )
         self.post("/painel/1/pagar", id=did)
         self.login("teste@example.test")
-        self.assertIn("Paga em", self.client.get("/painel").get_data(as_text=True))
+        self.assertIn("Paga em", self.client.get("/painel?aba=mensalidades").get_data(as_text=True))
         self.assertIn(
             "Reparo agendado",
             self.client.get("/painel?aba=mensagens").get_data(as_text=True),
@@ -177,6 +177,101 @@ class FluxosDoClube(unittest.TestCase):
         self.post("/painel/1/socio", id=mid, category="Convidado", status="recusado")
         self.assertEqual(mobile.get("/api/painel").json["tickets"], [])
         self.assertEqual(mobile.post("/api/mensagens", json=ticket, headers=headers).status_code, 403)
+
+    def test_cancelamento_libera_agenda_e_impede_cancelar_de_outro_titular(self):
+        day = (date.today() + timedelta(days=9)).isoformat()
+        self.login("socio@cdc.test")
+        form = dict(purpose="Encontro", starts=day + "T12:00", ends=day + "T18:00")
+        self.post("/painel/1/reserva", **form)
+        self.login("presidente@cdc.test")
+        self.post("/painel/1/decidir", id="1", status="Aprovada")
+        self.assertEqual(self.post("/painel/1/cancelar", id="1").status_code, 403)
+        self.login("socio@cdc.test")
+        with self.app.app_context(), db():
+            db().execute("INSERT INTO bookings(club,member,purpose,starts,ends,status) VALUES(1,1,'Outro',?,?,'Pendente')",
+                         (day + "T19:00", day + "T20:00"))
+        self.assertEqual(self.post("/painel/1/cancelar", id="2").status_code, 404)
+        response = self.post("/painel/1/cancelar", id="1")
+        self.assertIn("Reserva cancelada", response.get_data(as_text=True))
+        self.assertEqual(self.scalar("SELECT status FROM bookings WHERE id=1"), "Cancelada")
+        self.assertNotIn("Salão reservado", self.client.get("/clubes/1").get_data(as_text=True))
+        self.assertIn("já foi encerrada", self.post("/painel/1/cancelar", id="1").get_data(as_text=True))
+        self.post("/painel/1/reserva", **form)
+        self.login("presidente@cdc.test")
+        self.post("/painel/1/decidir", id="3", status="Aprovada")
+        self.assertEqual(self.scalar("SELECT status FROM bookings WHERE id=3"), "Aprovada")
+
+    def test_senha_exige_senha_atual_e_confirmacao(self):
+        self.login("socio@cdc.test")
+        data = dict(current_password="errada", password="nova-senha-segura", confirm_password="nova-senha-segura")
+        self.assertIn("senha atual está incorreta", self.post("/painel/1/senha", **data).get_data(as_text=True))
+        data["current_password"] = self.password
+        data["confirm_password"] = "diferente"
+        self.assertIn("não confere", self.post("/painel/1/senha", **data).get_data(as_text=True))
+        data["confirm_password"] = data["password"]
+        self.assertIn("Senha alterada", self.post("/painel/1/senha", **data).get_data(as_text=True))
+        self.post("/sair")
+        self.assertIn("incorretos", self.post("/entrar", email="socio@cdc.test", password=self.password).get_data(as_text=True))
+        self.assertIn("Uma visão de tudo", self.post("/entrar", email="socio@cdc.test", password=data["password"]).get_data(as_text=True))
+
+    def test_busca_indicadores_e_secoes_por_perfil(self):
+        self.login("presidente@cdc.test")
+        response = self.client.get("/painel?aba=socios&busca=ALEX&situacao=ativo").get_data(as_text=True)
+        self.assertIn("Alex Demo", response)
+        self.assertIn("0 cadastro(s)", self.client.get("/painel?aba=socios&busca=inexistente").get_data(as_text=True))
+        dashboard = self.client.get("/painel").get_data(as_text=True)
+        self.assertIn("Sócios ativos", dashboard)
+        self.assertNotIn("Total em aberto", dashboard)
+        self.login("tesoureiro@cdc.test")
+        dashboard = self.client.get("/painel").get_data(as_text=True)
+        self.assertIn("R$ 50,00", dashboard)
+        self.assertNotIn("Alex Demo", dashboard)
+        for account in ("admin@clubes.test", "presidente@cdc.test", "tesoureiro@cdc.test", "socio@cdc.test"):
+            self.login(account)
+            for section in ("inicio", "socios", "mensalidades", "salao", "mensagens", "dependentes", "eventos", "gestao", "conta"):
+                self.assertEqual(self.client.get(f"/painel?aba={section}").status_code, 200, (account, section))
+
+    def test_novos_recursos_do_app_e_isolamento(self):
+        mobile = self.app.test_client()
+        headers = {"X-CSRF-Token": mobile.get("/api/inicio").json["csrf"]}
+        login = mobile.post("/api/entrar", json=dict(email="socio@cdc.test", password=self.password), headers=headers)
+        headers["X-CSRF-Token"] = login.json["csrf"]
+        response = mobile.post("/api/dependentes", json=dict(name="Filha", birth="2015-01-01", relation="Filha"), headers=headers)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(mobile.get("/api/painel").json["dependents"][0]["name"], "Filha")
+        day = (date.today() + timedelta(days=10)).isoformat()
+        self.login("presidente@cdc.test")
+        self.post("/painel/1/evento", name="Evento interno CDC", starts=day + "T10:00", audience="Associados", target="Sócios CDC")
+        self.login("presidente@csq.test")
+        self.post("/painel/3/evento", name="Evento privado CSQ", starts=day + "T10:00", audience="Associados", target="Sócios CSQ")
+        events = mobile.get("/api/painel").json["events"]
+        self.assertIn("Evento interno CDC", [e["name"] for e in events])
+        self.assertNotIn("Evento privado CSQ", [e["name"] for e in events])
+        booking = dict(purpose="Teste app", starts=day + "T12:00", ends=day + "T18:00")
+        self.assertEqual(mobile.post("/api/reservas", json=booking, headers=headers).status_code, 201)
+        bid = mobile.get("/api/painel").json["bookings"][0]["id"]
+        self.assertEqual(mobile.post("/api/reservas/cancelar", json={"id": str(bid)}).status_code, 400)
+        self.assertEqual(mobile.post("/api/reservas/cancelar", json={"id": str(bid)}, headers=headers).status_code, 201)
+        self.assertEqual(mobile.get("/api/painel").json["bookings"][0]["status"], "Cancelada")
+        self.assertEqual(mobile.post("/api/senha", json=dict(current_password=self.password, password="senha-nova-app", confirm_password="senha-nova-app"), headers=headers).status_code, 201)
+        self.login("presidente@cdc.test")
+        mid = self.scalar("SELECT id FROM users WHERE email='socio@cdc.test'")
+        self.post("/painel/1/socio", id=mid, category="Fundador", status="recusado")
+        panel = mobile.get("/api/painel").json
+        self.assertEqual(panel["events"], [])
+        self.assertEqual(panel["dependents"], [])
+        self.assertEqual(mobile.post("/api/dependentes", json={}, headers=headers).status_code, 403)
+
+    def test_reserva_passada_nao_pode_ser_aprovada_ou_cancelada(self):
+        with self.app.app_context(), db():
+            mid = db().execute("SELECT id FROM users WHERE email='socio@cdc.test'").fetchone()[0]
+            db().execute("INSERT INTO bookings(club,member,purpose,starts,ends,status) VALUES(1,?,'Antiga','2000-01-01T12:00','2000-01-01T13:00','Pendente')", (mid,))
+        self.login("presidente@cdc.test")
+        self.assertIn("já começou", self.post("/painel/1/decidir", id="1", status="Aprovada").get_data(as_text=True))
+        self.assertIn("data futura", self.post("/painel/1/evento", name="Antigo", starts="2000-01-01T12:00", audience="Público", target="Todos").get_data(as_text=True))
+        self.login("socio@cdc.test")
+        self.assertIn("antes do início", self.post("/painel/1/cancelar", id="1").get_data(as_text=True))
+        self.assertEqual(self.scalar("SELECT status FROM bookings WHERE id=1"), "Pendente")
 
     def test_gestao_geral(self):
         self.login("admin@clubes.test")

@@ -1,3 +1,4 @@
 {% extends 'base.html' %}{% block main %}<div class="narrow"><h1>Situação do cadastro</h1>
-<div class="box">{% if g.user.status=='pendente' %}<h2>Aguardando aprovação</h2><p>A presidência ainda está analisando seu pedido.</p>{% else %}<h2>Cadastro recusado</h2><p>Entre em contato com o clube para saber mais.</p>{% endif %}
+<div class="box">{% if g.user.status=='pendente' %}<h2>Aguardando aprovação</h2><p>A presidência ainda está analisando seu pedido.</p>{% elif g.user.status=='suspenso' %}<h2>Cadastro suspenso</h2><p>Procure a presidência para regularizar sua situação.</p>{% else %}<h2>Cadastro recusado</h2><p>Entre em contato com o clube para saber mais.</p>{% endif %}
+<p><a href="{{ url_for('features.hub',modulo='contratos') }}">Consultar propostas e avisos</a></p>
 <a href="{{ url_for('club',cid=g.user.club) }}">Ver contato do clube</a></div></div>{% endblock %}

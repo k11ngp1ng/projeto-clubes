@@ -2,7 +2,7 @@ namespace Clubes.App;
 
 public class App : Application
 {
-    public App() => UserAppTheme = AppTheme.Light;
+    public App() => AppColors.Initialize(this);
 
     internal static NavigationPage Login() => new(new LoginPage())
     {
@@ -10,6 +10,11 @@ public class App : Application
         BarTextColor = Colors.White
     };
 
-    protected override Window CreateWindow(IActivationState? activationState) =>
-        new(Login()) { Title = "Projeto Clubes" };
+    protected override Window CreateWindow(IActivationState? activationState)
+    {
+        var window = new Window(Login()) { Title = "Projeto Clubes" };
+        window.Created += (_, _) => AppColors.SyncNativeTheme();
+        window.Activated += (_, _) => AppColors.SyncNativeTheme();
+        return window;
+    }
 }

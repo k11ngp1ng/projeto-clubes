@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
 </head>
 <body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
   <header><nav class="wrap">
     <a class="brand" href="{{ url_for('home') }}"><span class="mark" aria-hidden="true">C</span>Clubes do Oeste</a>
     <div class="actions"><a class="navlink" href="{{ url_for('home') }}">Clubes</a>
@@ -14,8 +15,9 @@
       {% else %}<a class="button" href="{{ url_for('login') }}">Entrar</a>{% endif %}
     </div>
   </nav></header>
-  <main class="wrap">
+  <main class="wrap" id="conteudo">
     {% for kind,msg in get_flashed_messages(with_categories=true) %}<p class="notice {{ kind }}" role="status">{{ msg }}</p>{% endfor %}
     {% block main %}{% endblock %}
   </main>
+  <footer class="wrap"><span class="brand">Clubes do Oeste</span><p>Comunidade, encontros e uma gestão mais próxima.</p><a href="{{ url_for('home') }}">Conheça os clubes ↗</a></footer>
 </body></html>

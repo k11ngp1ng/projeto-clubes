@@ -21,7 +21,7 @@ def close_db(_error):
         g.pop("db").close()
 
 
-def init(app):
+def seed_base(app):
     folder = Path(app.instance_path)
     folder.mkdir(exist_ok=True, parents=True)
     with app.app_context():
@@ -97,3 +97,10 @@ def init(app):
             folder.joinpath("acesso-demo.txt").write_text(
                 f"Senha inicial das contas fictícias: {password}\n", encoding="utf-8"
             )
+
+
+def init(app):
+    seed_base(app)
+    from migrations import upgrade
+    with app.app_context():
+        upgrade(db(), Path(app.instance_path))

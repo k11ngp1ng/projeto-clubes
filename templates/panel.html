@@ -2,12 +2,14 @@
 {% from 'forms.html' import csrf,input,select,club_inputs with context %}
 {% macro post(action) %}<form method="post" class="stack" action="{{ url_for('change',cid=club.id,action=action) }}">{{ csrf() }}{{ caller() }}</form>{% endmacro %}
 {% block main %}
-{% set tabs=[] %}
+{% set tabs=[('inicio','Visão geral')] %}
 {% if manager %}{% set _=tabs.append(('socios','Sócios')) %}{% endif %}
 {% if member or finance %}{% set _=tabs.append(('mensalidades','Mensalidades')) %}{% endif %}
 {% if member or manager %}{% set _=tabs.extend([('salao','Salão social'),('mensagens','Mensagens')]) %}{% endif %}
 {% if member %}{% set _=tabs.append(('dependentes','Dependentes')) %}{% endif %}
-{% if manager %}{% set _=tabs.extend([('eventos','Eventos'),('gestao','Gestão do clube')]) %}{% endif %}
+{% if member or manager %}{% set _=tabs.append(('eventos','Eventos')) %}{% endif %}
+{% if manager %}{% set _=tabs.append(('gestao','Gestão do clube')) %}{% endif %}
+{% set _=tabs.append(('conta','Minha conta')) %}
 {% set requested=request.args.get('aba') %}
 {% set tab=requested if requested in tabs|map('first')|list else tabs[0][0] %}
 <div class="hero"><div><small>{{ {'super':'Administração geral','presidente':'Presidência','associado':'Área do sócio','tesoureiro':'Tesouraria'}[g.user.role] }}</small>
@@ -15,25 +17,50 @@
 <a class="button light" href="{{ url_for('club',cid=club.id) }}">Ver página do clube ↗</a></div>
 {% if g.user.role=='super' %}<form class="switcher" method="get"><label>Administrar clube<select name="clube">{% for c in clubs %}<option value="{{ c.id }}" {% if club.id==c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label><button>Selecionar</button></form>{% endif %}
 <nav class="tabs" aria-label="Seções do painel">{% for key,label in tabs %}<a {% if key==tab %}aria-current="page" class="selected"{% endif %} href="{{ url_for('panel',clube=club.id,aba=key) }}">{{ label }}</a>{% endfor %}</nav>
+<div class="module-links"><a href="{{ url_for('features.hub',clube=club.id) }}">Abrir módulos do clube ↗</a>{% if member %}<a href="{{ url_for('features.hub',clube=club.id,modulo='carteirinha') }}">Minha carteirinha</a><a href="{{ url_for('features.hub',clube=club.id,modulo='avisos') }}">Central de avisos</a>{% endif %}{% if manager %}<a href="{{ url_for('features.hub',clube=club.id,modulo='espacos') }}">Espaços</a><a href="{{ url_for('features.hub',clube=club.id,modulo='contratos') }}">Contratos</a><a href="{{ url_for('features.hub',clube=club.id,modulo='portaria') }}">Portaria</a>{% endif %}{% if member or finance %}<a href="{{ url_for('features.hub',clube=club.id,modulo='financeiro') }}">Parcelas e taxas</a>{% endif %}</div>
 
-{% if tab=='socios' %}<h2>Cadastros de sócios</h2>
+{% if tab=='inicio' %}
+<div class="section-heading"><div><small>SEU CLUBE EM DIA</small><h2>Uma visão de tudo que importa.</h2></div><span class="pill">{{ month|period }}</span></div>
+<div class="metrics">
+{% if manager %}
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='socios',situacao='ativo') }}"><span>Sócios ativos</span><strong>{{ stats.active }}</strong><small>Consultar associados →</small></a>
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='socios',situacao='pendente') }}"><span>Cadastros pendentes</span><strong>{{ stats.pending }}</strong><small>Aguardando sua análise →</small></a>
+{% endif %}
+{% if member or manager %}
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='salao') }}"><span>Reservas pendentes</span><strong>{{ stats.bookings }}</strong><small>Acompanhar solicitações →</small></a>
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='mensagens') }}"><span>Mensagens sem resposta</span><strong>{{ stats.tickets }}</strong><small>Abrir atendimento →</small></a>
+{% endif %}
+{% if member or finance %}
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='mensalidades') }}"><span>Total em aberto</span><strong>{{ stats.open|money }}</strong><small>Todas as competências →</small></a>
+<a class="metric" href="{{ url_for('panel',clube=club.id,aba='mensalidades') }}"><span>Total pago</span><strong>{{ stats.paid|money }}</strong><small>Consultar mensalidades →</small></a>
+{% endif %}
+</div>
+{% if member %}<article class="membership"><div><small>IDENTIFICAÇÃO DO ASSOCIADO</small><h2>{{ g.user.name }}</h2><p>{{ club.name }} · {{ g.user.category }}</p><p>{{ 'Com' if g.user.category in categories[:2] else 'Sem' }} direito a voto</p></div><div><span class="pill">Cadastro ativo</span><p>Matrícula {{ '%06d'|format(g.user.id) }}</p></div></article>{% endif %}
+{% if member or manager %}<div class="columns"><section><h2>Próximos eventos</h2>{% for e in events[:3] %}<article><small>{{ e.starts|when }}</small><h3>{{ e.name }}</h3><p>{{ e.target }}</p><span class="pill">{{ e.audience }}</span></article>{% else %}<p class="box">A programação do clube aparecerá aqui assim que novos eventos forem publicados.</p>{% endfor %}</section><section><h2>Próximas reservas confirmadas</h2>{% set upcoming=bookings|selectattr('status','equalto','Aprovada')|selectattr('ends','gt',today)|sort(attribute='starts')|list %}{% for b in upcoming[:3] %}<article><small>{{ b.starts|when }}</small><h3>{{ b.purpose }}</h3><p>Até {{ b.ends|when }}</p></article>{% else %}<p class="box">Nenhuma reserva confirmada para os próximos dias. Consulte o salão para acompanhar os pedidos.</p>{% endfor %}</section></div>{% endif %}
+
+{% elif tab=='socios' %}<h2>Cadastros de sócios</h2>
+<form class="search-form box" method="get"><input type="hidden" name="clube" value="{{ club.id }}"><input type="hidden" name="aba" value="socios"><label>Buscar sócio<input type="search" name="busca" value="{{ search }}" placeholder="Nome, e-mail ou CPF" maxlength="200"></label><label>Situação<select name="situacao"><option value="">Todas as situações</option>{% for value,label in [('ativo','Ativo'),('pendente','Pendente'),('recusado','Recusado')] %}<option value="{{ value }}" {% if member_status==value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><button>Filtrar</button><a href="{{ url_for('panel',clube=club.id,aba='socios') }}">Limpar</a></form>
+<p>{{ members|length }} cadastro(s) encontrado(s)</p>
 {% for m in members %}<article><div class="row"><div><h3>{{ m.name }}</h3><p>{{ m.email }} · {{ m.category }}</p></div><span class="pill">{{ m.status|capitalize }}</span></div>
 <details><summary>Analisar cadastro</summary>
 <dl>{% for k,l in [('cpf','CPF'),('birth','Nascimento'),('address','Endereço'),('district','Bairro'),('city','Cidade'),('uf','UF'),('phone','Telefone'),('sex','Sexo'),('civil','Estado civil'),('interests','Interesses')] %}<div><dt>{{ l }}</dt><dd>{{ m[k] or '—' }}</dd></div>{% endfor %}</dl>
 {% call post('socio') %}<input type="hidden" name="id" value="{{ m.id }}">{{ select('category','Tipo de sócio',categories,m.category) }}
-<label>Decisão<select name="status"><option value="ativo">Aprovar / manter ativo</option><option value="recusado" {% if m.status=='recusado' %}selected{% endif %}>Recusar</option></select></label>
+<label>Decisão<select name="status"><option value="ativo">Aprovar / manter ativo</option><option value="recusado" {% if m.status=='recusado' %}selected{% endif %}>Recusar</option><option value="suspenso" {% if m.status=='suspenso' %}selected{% endif %}>Suspender</option></select></label>
 <button>Salvar decisão</button>{% endcall %}</details></article>{% else %}<p class="box">Nenhum cadastro recebido.</p>{% endfor %}
 
 {% elif tab=='mensalidades' %}<div class="section-heading"><h2>Mensalidades</h2><p>Valor mensal do clube · <strong>{{ club.fee|money }}</strong></p></div>
+<div class="metrics compact"><div class="metric"><span>Em aberto · todas as competências</span><strong>{{ stats.open|money }}</strong></div><div class="metric"><span>Pagas · todas as competências</span><strong>{{ stats.paid|money }}</strong></div></div>
 {% if finance %}<details class="box"><summary>Gerar mensalidades do mês</summary>{% call post('gerar') %}{{ input('period','Mês de referência','month',month) }}<button>Gerar para os sócios ativos</button>{% endcall %}</details>{% endif %}
 {% for d in dues %}<article class="row"><div><small>{{ d.period|period }}</small><h3>{{ d.amount|money }}</h3><p>{% if finance %}{{ d.name }} · {% endif %}{{ 'Paga em ' ~ d.paid[8:10] ~ '/' ~ d.paid[5:7] ~ '/' ~ d.paid[:4] if d.paid else 'Em aberto' }}</p></div>
 {% if finance and not d.paid %}{% call post('pagar') %}<input type="hidden" name="id" value="{{ d.id }}"><button>Registrar pagamento</button>{% endcall %}{% endif %}</article>{% else %}<p class="box">Nenhuma mensalidade lançada.</p>{% endfor %}
 
 {% elif tab=='salao' %}<div class="section-heading"><h2>Reservas do salão</h2><a href="{{ url_for('club',cid=club.id) }}">Consultar agenda</a></div>
-{% if member %}<div class="box">{% call post('reserva') %}<h3>Solicitar reserva</h3>{{ input('purpose','Finalidade') }}<div class="grid">{{ input('starts','Início','datetime-local') }}{{ input('ends','Término','datetime-local') }}</div><button>Enviar pedido</button>{% endcall %}</div>{% endif %}
+{% if member %}<div class="box">{% call post('reserva') %}<h3>Solicitar reserva</h3><label>Espaço<select name="space" required>{% for space in spaces %}<option value="{{ space.id }}">{{ space.name }} · {{ space.fee|money }} · até {{ space.capacity }} pessoas</option>{% endfor %}</select></label><p><a href="{{ url_for('features.hub',clube=club.id,modulo='espacos') }}">Consultar regras e agenda dos espaços</a></p>{{ input('purpose','Finalidade') }}<div class="grid">{{ input('starts','Início','datetime-local') }}{{ input('ends','Término','datetime-local') }}</div><button>Enviar pedido</button>{% endcall %}</div>{% endif %}
 {% for b in bookings %}<article><div class="row"><h3>{{ b.purpose }}</h3><span class="pill">{{ b.status }}</span></div>
 <p>{{ b.starts|when }} até {{ b.ends|when }}{% if manager %} · {{ b.name }}{% endif %}</p>
-{% if manager and b.status=='Pendente' %}{% call post('decidir') %}<input type="hidden" name="id" value="{{ b.id }}"><div class="actions"><button name="status" value="Aprovada">Aprovar</button><button class="light" name="status" value="Recusada">Recusar</button></div>{% endcall %}{% endif %}</article>{% else %}<p class="box">Nenhuma solicitação de reserva.</p>{% endfor %}
+{% for space in spaces if space.id==b.space %}<small>{{ space.name }}</small>{% endfor %}
+{% if manager and b.status=='Pendente' %}{% call post('decidir') %}<input type="hidden" name="id" value="{{ b.id }}"><div class="actions"><button name="status" value="Aprovada">Aprovar</button><button class="light" name="status" value="Recusada">Recusar</button></div>{% endcall %}{% endif %}
+{% if member and b.status in ['Pendente','Aprovada'] and b.starts>today %}<details><summary>Cancelar esta reserva</summary><p>O cancelamento libera o horário. Para reservar novamente, envie um novo pedido.</p>{% call post('cancelar') %}<input type="hidden" name="id" value="{{ b.id }}"><button class="light">Confirmar cancelamento</button>{% endcall %}</details>{% endif %}</article>{% else %}<p class="box">Nenhuma solicitação de reserva.</p>{% endfor %}
 
 {% elif tab=='mensagens' %}<h2>Solicitações e reclamações</h2>
 {% if member %}<div class="box">{% call post('mensagem') %}{{ select('kind','Tipo',['Solicitação','Reclamação']) }}<label>Mensagem<textarea name="body" required maxlength="2000"></textarea></label><button>Enviar à presidência</button>{% endcall %}</div>{% endif %}
@@ -43,12 +70,14 @@
 {% elif tab=='dependentes' %}<h2>Meus dependentes</h2><div class="box">{% call post('dependente') %}<div class="grid">{{ input('name','Nome do dependente') }}{{ input('birth','Data de nascimento','date') }}{{ input('relation','Parentesco') }}</div><button>Cadastrar dependente</button>{% endcall %}</div>
 {% for d in deps %}<article><h3>{{ d.name }}</h3><p>{{ d.relation }} · {{ d.birth[8:10] }}/{{ d.birth[5:7] }}/{{ d.birth[:4] }}</p></article>{% else %}<p class="box">Nenhum dependente cadastrado.</p>{% endfor %}
 
-{% elif tab=='eventos' %}<h2>Publicar evento</h2><div class="box">{% call post('evento') %}{{ input('name','Nome do evento') }}
-<div class="grid">{{ input('starts','Data e hora','datetime-local') }}{{ select('audience','Acesso',['Público','Associados']) }}</div>{{ input('target','A quem se destina') }}<button>Publicar evento</button>{% endcall %}</div>
-<a href="{{ url_for('club',cid=club.id) }}">Ver eventos na página do clube</a>
+{% elif tab=='eventos' %}{% if manager %}<h2>Publicar evento</h2><div class="box">{% call post('evento') %}{{ input('name','Nome do evento') }}
+<div class="grid">{{ input('starts','Data e hora','datetime-local') }}{{ input('ends','Término','datetime-local') }}{{ select('audience','Acesso',['Público','Associados']) }}<label>Local<select name="space"><option value="">Local externo / a definir</option>{% for space in spaces %}<option value="{{ space.id }}">{{ space.name }}</option>{% endfor %}</select></label>{{ input('capacity','Vagas de pessoas','number','100') }}{{ input('fee','Taxa por pessoa (R$)','text','0,00') }}{{ input('cancel_hours','Cancelamento até (horas antes)','number','24') }}</div><label>Descrição<textarea name="description" maxlength="4000"></textarea></label>{{ input('target','A quem se destina') }}<button>Publicar evento</button>{% endcall %}</div>
+{% endif %}<h2>Programação do clube</h2>{% for e in events %}<article><small>{{ e.starts|when }}</small><h3>{{ e.name }}</h3><p>{{ e.target }}</p><span class="pill">{{ 'Aberto ao público' if e.audience=='Público' else 'Exclusivo para associados' }}</span></article>{% else %}<p class="box">Nenhum evento futuro publicado.</p>{% endfor %}
+
+{% elif tab=='conta' %}<h2>Minha conta</h2><div class="columns"><article><small>SEUS DADOS DE ACESSO</small><h3>{{ g.user.name }}</h3><p>{{ g.user.email }}</p><span class="pill">{{ g.user.role|capitalize }}</span></article><div class="box">{% call post('senha') %}<h3>Alterar senha</h3><label>Senha atual<input type="password" name="current_password" required maxlength="128" autocomplete="current-password"></label><label>Nova senha<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password"></label><label>Confirmar nova senha<input type="password" name="confirm_password" required minlength="8" maxlength="128" autocomplete="new-password"></label><button>Salvar nova senha</button>{% endcall %}</div></div>
 
 {% elif tab=='gestao' %}<h2>Gestão do clube</h2>
 <details class="box" open><summary>Dados de {{ club.name }} · ID {{ club.id }}</summary>{% call post('clube') %}{{ club_inputs(club) }}<button>Salvar dados</button>{% endcall %}</details>
 {% if g.user.role=='super' %}<details class="box"><summary>Adicionar outro clube</summary>{% call post('novo-clube') %}{{ club_inputs() }}<button>Criar clube</button>{% endcall %}</details>
-<details class="box"><summary>Criar acesso da equipe de {{ club.initials }}</summary>{% call post('equipe') %}{{ input('name','Nome') }}{{ input('email','E-mail','email') }}{{ input('password','Senha','password') }}{{ select('role','Perfil',['presidente','tesoureiro']) }}<button>Criar acesso</button>{% endcall %}</details>{% endif %}
+<details class="box"><summary>Criar acesso da equipe de {{ club.initials }}</summary>{% call post('equipe') %}{{ input('name','Nome') }}{{ input('email','E-mail','email') }}{{ input('password','Senha','password') }}{{ select('role','Perfil',['presidente','tesoureiro','portaria']) }}<button>Criar acesso</button>{% endcall %}</details>{% endif %}
 {% endif %}{% endblock %}

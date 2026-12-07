@@ -1,0 +1,52 @@
+CREATE TABLE IF NOT EXISTS spaces (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs,
+ name TEXT NOT NULL, kind TEXT NOT NULL, capacity INTEGER NOT NULL CHECK(capacity>0),
+ fee INTEGER NOT NULL DEFAULT 0 CHECK(fee>=0), cancel_hours INTEGER NOT NULL DEFAULT 24 CHECK(cancel_hours>=0),
+ min_hours INTEGER NOT NULL DEFAULT 0, max_days INTEGER NOT NULL DEFAULT 365,
+ active INTEGER NOT NULL DEFAULT 1, UNIQUE(club,name)
+);
+CREATE TABLE IF NOT EXISTS club_rules (
+ club INTEGER PRIMARY KEY REFERENCES clubs, tolerance INTEGER NOT NULL DEFAULT 10,
+ block_debt INTEGER NOT NULL DEFAULT 0, due_day INTEGER NOT NULL DEFAULT 10
+);
+CREATE TABLE IF NOT EXISTS card_versions (member INTEGER PRIMARY KEY REFERENCES users, version INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS gate_logs (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, member INTEGER REFERENCES users,
+ dependent INTEGER REFERENCES dependents, operator INTEGER NOT NULL REFERENCES users,
+ created TEXT NOT NULL, allowed INTEGER NOT NULL, reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contracts (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, member INTEGER NOT NULL REFERENCES users,
+ status TEXT NOT NULL CHECK(status IN ('Proposta','Aceito','Aprovado','Recusado','Encerrado')),
+ amount INTEGER NOT NULL CHECK(amount>=0), first_due TEXT NOT NULL, terms TEXT NOT NULL,
+ created TEXT NOT NULL, accepted TEXT, accepted_ip TEXT, approved TEXT, ends TEXT
+);
+CREATE TABLE IF NOT EXISTS charges (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, member INTEGER NOT NULL REFERENCES users,
+ description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), due TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'Aberta' CHECK(status IN ('Aberta','Paga','Cancelada')),
+ paid TEXT, booking INTEGER UNIQUE REFERENCES bookings, contract INTEGER REFERENCES contracts,
+ installment INTEGER, registration INTEGER UNIQUE, UNIQUE(contract,installment)
+);
+CREATE TABLE IF NOT EXISTS notices (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, member INTEGER NOT NULL REFERENCES users,
+ title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL, read_at TEXT, promotional INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS preferences (member INTEGER PRIMARY KEY REFERENCES users, promotions INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS audit (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, actor INTEGER REFERENCES users,
+ action TEXT NOT NULL, target TEXT NOT NULL, created TEXT NOT NULL, details TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS event_signups (
+ id INTEGER PRIMARY KEY, event INTEGER NOT NULL REFERENCES events, member INTEGER NOT NULL REFERENCES users,
+ people INTEGER NOT NULL CHECK(people>0), status TEXT NOT NULL DEFAULT 'Confirmada',
+ UNIQUE(event,member)
+);
+CREATE TABLE IF NOT EXISTS mandates (
+ id INTEGER PRIMARY KEY, club INTEGER NOT NULL REFERENCES clubs, name TEXT NOT NULL, position TEXT NOT NULL,
+ starts TEXT NOT NULL, ends TEXT NOT NULL, CHECK(starts<ends)
+);
+CREATE INDEX IF NOT EXISTS charges_member ON charges(club,member,status,due);
+CREATE INDEX IF NOT EXISTS notices_member ON notices(member,read_at);
+CREATE INDEX IF NOT EXISTS gate_club ON gate_logs(club,id);
+CREATE INDEX IF NOT EXISTS audit_club ON audit(club,id);
